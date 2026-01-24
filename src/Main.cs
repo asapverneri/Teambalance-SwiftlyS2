@@ -13,7 +13,7 @@ using System.Text;
 
 namespace TeamBalance;
 
-[PluginMetadata(Id = "TeamBalance", Version = "1.0.0", Name = "TeamBalance", Author = "verneri", Description = "Automatic teambalance")]
+[PluginMetadata(Id = "TeamBalance", Version = "1.0.1", Name = "TeamBalance", Author = "verneri", Description = "Automatic teambalance")]
 public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
 
     private PluginConfig _config = null!;
