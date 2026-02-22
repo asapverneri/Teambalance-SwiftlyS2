@@ -13,20 +13,26 @@ using System.Text;
 
 namespace TeamBalance;
 
-[PluginMetadata(Id = "TeamBalance", Version = "1.0.1", Name = "TeamBalance", Author = "verneri", Description = "Automatic teambalance")]
-public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
-
+[PluginMetadata(Id = "TeamBalance", Version = "1.0.2", Name = "TeamBalance", Author = "verneri", Description = "Automatic teambalance")]
+public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core)
+{
     private PluginConfig _config = null!;
 
     private Dictionary<ulong, int> PlayerKills = new();
     private Dictionary<ulong, int> PlayerDeaths = new();
 
+    private Dictionary<Team, int> TeamWins = new()
+    {
+        { Team.T, 0 },
+        { Team.CT, 0 }
+    };
+
     public override void Load(bool hotReload)
     {
-
-        // Config
+        // Load configuration
         const string ConfigFileName = "config.jsonc";
         const string ConfigSection = "TeamBalance";
+
         Core.Configuration
             .InitializeJsonWithModel<PluginConfig>(ConfigFileName, ConfigSection)
             .Configure(cfg => cfg.AddJsonFile(
@@ -38,22 +44,28 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
         services.AddSwiftly(Core)
             .AddOptionsWithValidateOnStart<PluginConfig>()
             .BindConfiguration(ConfigSection);
+
         var provider = services.BuildServiceProvider();
         _config = provider.GetRequiredService<IOptions<PluginConfig>>().Value;
 
-        // Event hooks
+        // Hook game events
         Core.GameEvent.HookPost<EventRoundEnd>(OnRoundEnd);
         Core.GameEvent.HookPost<EventRoundPrestart>(OnRoundPreStart);
         Core.GameEvent.HookPost<EventPlayerDeath>(OnPlayerDeath);
 
         Core.Event.OnMapLoad += OnMapLoad;
 
-        if (string.IsNullOrEmpty(_config.BalanceMode) || (_config.BalanceMode != "TopScore" && _config.BalanceMode != "StoredStats" && _config.BalanceMode != "Random"))
+        // Validate balance mode
+        if (string.IsNullOrEmpty(_config.BalanceMode) ||
+            (_config.BalanceMode != "TopScore" &&
+             _config.BalanceMode != "StoredStats" &&
+             _config.BalanceMode != "Random"))
         {
             Core.Logger.LogWarning("Invalid BalanceMode detected. Defaulting to 'Random'. Please check the Github readme.");
             _config.BalanceMode = "Random";
         }
 
+        // Disable default game autobalance after server startup
         Core.Scheduler.DelayBySeconds(10, () =>
         {
             var convar = Core.ConVar.Find<bool>("mp_autoteambalance");
@@ -64,17 +76,17 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
         Core.Logger.LogInformation("Loaded");
     }
 
-    public override void Unload() {
-
-        
+    public override void Unload()
+    {
     }
+
     private void OnMapLoad(IOnMapLoadEvent @event)
     {
-        var mapName = @event.MapName;
-
+        // Reset win counters on map load
         TeamWins[Team.T] = 0;
         TeamWins[Team.CT] = 0;
 
+        // Clear stored stats on map load if using StoredStats mode
         if (_config.BalanceMode == "StoredStats")
         {
             PlayerKills.Clear();
@@ -95,8 +107,10 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
 
         return HookResult.Continue;
     }
+
     private HookResult OnRoundPreStart(EventRoundPrestart @event)
     {
+        // Scramble teams if win difference exceeds threshold
         if (_config.EnableScramble)
         {
             int winDifference = Math.Abs(TeamWins[Team.T] - TeamWins[Team.CT]);
@@ -108,10 +122,12 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
             }
         }
 
-        Balance();
+        // Run balance slightly later to avoid NullReference issues (Controller can be null during round_prestart)
+        Core.Scheduler.DelayBySeconds(0.1f, () => Balance());
 
         return HookResult.Continue;
     }
+
     private HookResult OnPlayerDeath(EventPlayerDeath @event)
     {
         if (@event == null)
@@ -132,29 +148,15 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
         if (attacker == victim)
             return HookResult.Continue;
 
-        if (PlayerDeaths.ContainsKey(victim.SteamID))
-        {
-            PlayerDeaths[victim.SteamID]++;
-        }
-        else
-        {
-            PlayerDeaths[victim.SteamID] = 1;
-        }
+        PlayerDeaths[victim.SteamID] = PlayerDeaths.TryGetValue(victim.SteamID, out var d) ? d + 1 : 1;
+        PlayerKills[attacker.SteamID] = PlayerKills.TryGetValue(attacker.SteamID, out var k) ? k + 1 : 1;
 
-        if (PlayerKills.ContainsKey(attacker.SteamID))
-        {
-            PlayerKills[attacker.SteamID]++;
-        }
-        else
-        {
-            PlayerKills[attacker.SteamID] = 1;
-        }
-
-        DebugMode($"(EventPlayerDeath) Attacker: {attacker.Controller.PlayerName} Kills: {PlayerKills[attacker.SteamID]}");
-        DebugMode($"(EventPlayerDeath) Victim: {victim.Controller.PlayerName} Deaths: {PlayerDeaths[victim.SteamID]}");
+        DebugMode($"(EventPlayerDeath) Attacker: {attacker.Controller?.PlayerName} Kills: {PlayerKills[attacker.SteamID]}");
+        DebugMode($"(EventPlayerDeath) Victim: {victim.Controller?.PlayerName} Deaths: {PlayerDeaths[victim.SteamID]}");
 
         return HookResult.Continue;
     }
+
     private void Balance()
     {
         var tPlayers = GetTPlayers();
@@ -175,8 +177,7 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
 
         int difference = biggerTeam.Count - smallerTeam.Count;
 
-        int playersToMove = Math.Min(difference - _config.AllowedDifference, (biggerTeam.Count - smallerTeam.Count) / 2);
-
+        int playersToMove = Math.Min(difference - _config.AllowedDifference, difference / 2);
         playersToMove = Math.Max(0, playersToMove);
 
         DebugMode($"(Balance) Players to move: {playersToMove}");
@@ -187,18 +188,24 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
             return;
         }
 
+        // Safety: never move more players than exist
+        playersToMove = Math.Min(playersToMove, biggerTeam.Count);
+
         switch (_config.BalanceMode)
         {
             case "TopScore":
-                biggerTeam = biggerTeam.OrderByDescending(p => p.Controller.Score).ToList();
+                // Safe score access in case Controller is null
+                biggerTeam = biggerTeam
+                    .OrderByDescending(p => p?.Controller?.Score ?? int.MinValue)
+                    .ToList();
                 break;
 
             case "StoredStats":
                 biggerTeam = biggerTeam.OrderByDescending(p =>
                 {
-                    int kills = PlayerKills.TryGetValue(p.SteamID, out var playerKills) ? playerKills : 0;
-                    int deaths = PlayerDeaths.TryGetValue(p.SteamID, out var playerDeaths) ? playerDeaths : 0;
-
+                    var id = p?.SteamID ?? 0UL;
+                    int kills = PlayerKills.TryGetValue(id, out var playerKills) ? playerKills : 0;
+                    int deaths = PlayerDeaths.TryGetValue(id, out var playerDeaths) ? playerDeaths : 0;
                     return kills - deaths;
                 }).ToList();
                 break;
@@ -210,13 +217,17 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
                 break;
         }
 
-        for (int i = 0; i < playersToMove; i++)
+        // Move selected players safely (no indexing)
+        foreach (var player in biggerTeam.Take(playersToMove))
         {
-            var player = biggerTeam[i];
+            if (player == null || !player.IsValid || player.Controller == null)
+                continue;
+
             player.SwitchTeam(targetTeam);
             player.SendChat(Core.Localizer["player.moved"]);
             DebugMode($"(Balance) Moved player {player.Controller.PlayerName} to {targetTeam}");
         }
+
         DebugMode("(Balance) Teams balanced.");
     }
 
@@ -239,36 +250,59 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
         int half = players.Count / 2;
         for (int i = 0; i < players.Count; i++)
         {
+            // Safety checks to avoid invalid/null players
+            if (players[i] == null || !players[i].IsValid)
+                continue;
+
             players[i].SwitchTeam(i < half ? Team.T : Team.CT);
         }
+
         DebugMode($"(ScrambleTeams) Teams scrambled. {half} players moved to each team.");
     }
+
+    // Safe player filtering with null and validity checks
     private List<IPlayer> GetAllPlayers()
     {
         return Core.PlayerManager.GetAllPlayers()
-            .Where(p => !p.Controller.IsHLTV && p.Controller.TeamNum != 0 && p.Controller.TeamNum != 1 && p.Controller.Connected == PlayerConnectedState.PlayerConnected)
+            .Where(p =>
+                p != null &&
+                p.IsValid &&
+                p.Controller != null &&
+                !p.Controller.IsHLTV &&
+                p.Controller.TeamNum != 0 &&
+                p.Controller.TeamNum != 1 &&
+                p.Controller.Connected == PlayerConnectedState.PlayerConnected
+            )
             .ToList();
     }
 
     private List<IPlayer> GetTPlayers()
     {
         return Core.PlayerManager.GetAllPlayers()
-            .Where(p => !p.Controller.IsHLTV && p.Controller.TeamNum == 2 && p.Controller.Connected == PlayerConnectedState.PlayerConnected)
+            .Where(p =>
+                p != null &&
+                p.IsValid &&
+                p.Controller != null &&
+                !p.Controller.IsHLTV &&
+                p.Controller.TeamNum == 2 &&
+                p.Controller.Connected == PlayerConnectedState.PlayerConnected
+            )
             .ToList();
     }
 
     private List<IPlayer> GetCTPlayers()
     {
         return Core.PlayerManager.GetAllPlayers()
-            .Where(p => !p.Controller.IsHLTV && p.Controller.TeamNum == 3 && p.Controller.Connected == PlayerConnectedState.PlayerConnected)
+            .Where(p =>
+                p != null &&
+                p.IsValid &&
+                p.Controller != null &&
+                !p.Controller.IsHLTV &&
+                p.Controller.TeamNum == 3 &&
+                p.Controller.Connected == PlayerConnectedState.PlayerConnected
+            )
             .ToList();
     }
-
-    private Dictionary<Team, int> TeamWins = new()
-    {
-        { Team.T, 0 },
-        { Team.CT, 0 }
-    };
 
     private void DebugMode(string message)
     {
@@ -277,4 +311,4 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
             Core.Logger.LogInformation($"[DEBUG] {message}");
         }
     }
-} 
+}
