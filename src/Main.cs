@@ -14,8 +14,8 @@ using System.Text;
 namespace TeamBalance;
 
 [PluginMetadata(Id = "TeamBalance", Version = "1.0.1", Name = "TeamBalance", Author = "verneri", Description = "Automatic teambalance")]
-public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
-
+public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core)
+{
     private PluginConfig _config = null!;
 
     private Dictionary<ulong, int> PlayerKills = new();
@@ -23,7 +23,6 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
 
     public override void Load(bool hotReload)
     {
-
         // Config
         const string ConfigFileName = "config.jsonc";
         const string ConfigSection = "TeamBalance";
@@ -64,10 +63,10 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
         Core.Logger.LogInformation("Loaded");
     }
 
-    public override void Unload() {
-
-        
+    public override void Unload()
+    {
     }
+
     private void OnMapLoad(IOnMapLoadEvent @event)
     {
         var mapName = @event.MapName;
@@ -95,6 +94,7 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
 
         return HookResult.Continue;
     }
+
     private HookResult OnRoundPreStart(EventRoundPrestart @event)
     {
         if (_config.EnableScramble)
@@ -112,6 +112,7 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
 
         return HookResult.Continue;
     }
+
     private HookResult OnPlayerDeath(EventPlayerDeath @event)
     {
         if (@event == null)
@@ -155,6 +156,7 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
 
         return HookResult.Continue;
     }
+
     private void Balance()
     {
         var tPlayers = GetTPlayers();
@@ -243,24 +245,47 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
         }
         DebugMode($"(ScrambleTeams) Teams scrambled. {half} players moved to each team.");
     }
+
     private List<IPlayer> GetAllPlayers()
     {
         return Core.PlayerManager.GetAllPlayers()
-            .Where(p => !p.Controller.IsHLTV && p.Controller.TeamNum != 0 && p.Controller.TeamNum != 1 && p.Controller.Connected == PlayerConnectedState.PlayerConnected)
+            .Where(p =>
+                p != null &&
+                p.IsValid &&
+                p.Controller != null &&
+                !p.Controller.IsHLTV &&
+                p.Controller.TeamNum != 0 &&
+                p.Controller.TeamNum != 1 &&
+                p.Controller.Connected == PlayerConnectedState.PlayerConnected
+            )
             .ToList();
     }
 
     private List<IPlayer> GetTPlayers()
     {
         return Core.PlayerManager.GetAllPlayers()
-            .Where(p => !p.Controller.IsHLTV && p.Controller.TeamNum == 2 && p.Controller.Connected == PlayerConnectedState.PlayerConnected)
+            .Where(p =>
+                p != null &&
+                p.IsValid &&
+                p.Controller != null &&
+                !p.Controller.IsHLTV &&
+                p.Controller.TeamNum == 2 &&
+                p.Controller.Connected == PlayerConnectedState.PlayerConnected
+            )
             .ToList();
     }
 
     private List<IPlayer> GetCTPlayers()
     {
         return Core.PlayerManager.GetAllPlayers()
-            .Where(p => !p.Controller.IsHLTV && p.Controller.TeamNum == 3 && p.Controller.Connected == PlayerConnectedState.PlayerConnected)
+            .Where(p =>
+                p != null &&
+                p.IsValid &&
+                p.Controller != null &&
+                !p.Controller.IsHLTV &&
+                p.Controller.TeamNum == 3 &&
+                p.Controller.Connected == PlayerConnectedState.PlayerConnected
+            )
             .ToList();
     }
 
@@ -277,4 +302,4 @@ public partial class TeamBalance(ISwiftlyCore core) : BasePlugin(core) {
             Core.Logger.LogInformation($"[DEBUG] {message}");
         }
     }
-} 
+}
